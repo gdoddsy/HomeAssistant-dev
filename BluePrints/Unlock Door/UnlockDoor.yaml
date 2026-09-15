@@ -1,44 +1,62 @@
 blueprint:
   name: Unlock Front Door when someone comes home
-  description: Unlocks a door when someone comes home, turns some lights on, and then locks it again 5 minutes later if the sensor says it's closed
+  description: Unlocks a door when someone comes home and turns on lights at night.
   domain: automation
   author: Greg Dodd
+
   input:
-    device_tracker: 
+    device_tracker:
       name: Person Tracker
       selector:
         entity:
           filter:
             domain: person
+
     lock_to_unlock:
       name: Lock to Unlock
       selector:
         entity:
           filter:
             domain: lock
+
     zone_to_monitor:
       name: Zone to Monitor
       selector:
         entity:
           filter:
             domain: zone
+
     inside_lights:
       name: Inside Lights to Turn On
       selector:
         entity:
           filter:
             domain: light
+
     ignore_inside_if_light_is_on:
       name: Ignore inside if this light is on
-      description: if this light is already on, then don't turn on the inside light.
-      default: none
+      description: If this light is already on, don't turn on the inside lights.
+      default: ""
       selector:
         entity:
           filter:
             domain: light
 
+    motion_sensor:
+      name: Motion Sensor
+      description: Optional. If supplied, lights stay on until there has been 10 minutes of no motion.
+      default: ""
+      selector:
+        entity:
+          filter:
+            domain: binary_sensor
+
+variables:
+  ignore_light: !input ignore_inside_if_light_is_on
+  motion_sensor: !input motion_sensor
+
 trigger:
-  - platform: zone
+  - trigger: zone
     entity_id: !input device_tracker
     zone: !input zone_to_monitor
     event: enter
@@ -48,48 +66,72 @@ conditions:
     value_template: >-
       {% set from = trigger.from_state %}
       {% set to = trigger.to_state %}
-      {{ from is not none and to is not none
+      {{ from is not none
+         and to is not none
          and from.state != to.state
          and (as_timestamp(now()) - as_timestamp(from.last_changed)) > 300 }}
 
 actions:
-  - alias: Actions to Run
-    parallel:
-      - sequence:
-        - condition: state
-          entity_id: !input lock_to_unlock
-          state: locked
-        - action: lock.unlock
-          target:
+  - parallel:
+
+      - alias: Unlock Front Door
+        sequence:
+          - condition: state
             entity_id: !input lock_to_unlock
-        alias: Manage Front Door Lock
-      - sequence:
-        - condition: or
-          conditions:
-            - condition: sun
-              before: sunrise
-            - condition: sun
-              after: sunset
-          alias: Night time
-        - alias: Inside Lights
-          sequence:
-            - condition: state
+            state: locked
+
+          - action: lock.unlock
+            target:
+              entity_id: !input lock_to_unlock
+
+      - alias: Manage Lights
+        sequence:
+          - condition: or
+            conditions:
+              - condition: sun
+                before: sunrise
+              - condition: sun
+                after: sunset
+
+          - condition: state
+            entity_id: !input inside_lights
+            state: "off"
+
+          - condition: template
+            value_template: >-
+              {{
+                ignore_light == ''
+                or states(ignore_light) == 'off'
+              }}
+
+          - action: light.turn_on
+            target:
               entity_id: !input inside_lights
-              state: "off"
-            - condition: or
-              conditions:
-                - condition: template
-                  # If no "ignore" light provided (left as "none"), skip the block
-                  value_template: >-
-                    {{ iif(states('!input ignore_inside_if_light_is_on') in ('unknown','unavailable','none',''), true, false) }}
-                - condition: state
-                  entity_id: !input ignore_inside_if_light_is_on
-                  state: "off"
-            - action: light.turn_on
-              data:
-                brightness_pct: 100
-              target:
-                entity_id: !input inside_lights
-        alias: Manage Lights
+            data:
+              brightness_pct: 100
+
+          - if:
+              - condition: template
+                value_template: "{{ motion_sensor == '' }}"
+            then:
+              - delay:
+                  minutes: 10
+            else:
+              - repeat:
+                  sequence:
+                    - wait_for_trigger:
+                        - trigger: state
+                          entity_id: !input motion_sensor
+                          to: "on"
+                      timeout:
+                        minutes: 10
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: "{{ wait.trigger is none }}"
+
+          - action: light.turn_off
+            target:
+              entity_id: !input inside_lights
 
 mode: single

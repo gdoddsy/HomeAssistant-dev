@@ -18,6 +18,16 @@ blueprint:
         entity:
           filter:
             domain: lock
+    
+    alarm_to_disarm:
+      name: Alarm to Disarm
+      selector:
+        entity:
+          filter:
+            - domain:
+                - alarm_control_panel
+          multiple: false
+          reorder: false
 
     zone_to_monitor:
       name: Zone to Monitor
@@ -84,6 +94,15 @@ actions:
             target:
               entity_id: !input lock_to_unlock
 
+      - alias: Disarm Stay Alarm
+        sequence:
+          - condition: state
+            entity_id: !input alarm_to_disarm
+            state: armed_home
+          - action: alarm_control_panel.alarm_disarm
+            target:
+              entity_id: !input alarm_to_disarm
+              
       - alias: Manage Lights
         sequence:
           - condition: or
